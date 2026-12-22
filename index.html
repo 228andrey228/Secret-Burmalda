@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Тайный Санта</title>
+  <style>
+    body{font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;max-width:720px;margin:32px auto;padding:0 16px;color:#222}
+    h1{font-size:28px;margin-bottom:4px} h2{font-size:20px;margin-top:28px}
+    .muted{color:#666}.panel{border:1px solid #ddd;border-radius:10px;padding:16px;margin:16px 0}
+    textarea{width:100%;min-height:150px;box-sizing:border-box;padding:10px;font:inherit;border:1px solid #bbb;border-radius:8px}
+    button{padding:10px 16px;border:0;border-radius:8px;background:#176b45;color:white;font:inherit;cursor:pointer}
+    button:disabled{opacity:.55;cursor:wait}.status{margin-top:12px}.error{color:#a11}
+    .wish{white-space:pre-wrap;overflow-wrap:anywhere}.hidden{display:none}
+    a{overflow-wrap:anywhere}
+  </style>
+</head>
+<body>
+  <h1>🎅 Тайный Санта</h1>
+  <p class="muted">Бюджет подарка — до 1000 рублей.</p>
+
+  <div id="loading" class="panel">Загружаем вашу страницу…</div>
+  <div id="error" class="panel error hidden"></div>
+
+  <main id="app" class="hidden">
+    <div class="panel">
+      <p class="muted">Ваша ссылка: <strong id="giver"></strong></p>
+      <p class="muted">Вы готовите подарок для:</p>
+      <h2 id="recipient" style="margin-top:0"></h2>
+    </div>
+
+    <section>
+      <h2>Пожелания вашего подопечного</h2>
+      <div id="recipient-wishes" class="panel wish">Пока пожеланий нет.</div>
+      <p class="muted">Если список обновится, нажмите «Обновить».</p>
+      <button id="refresh" type="button">Обновить</button>
+    </section>
+
+    <section>
+      <h2>Ваш список желаний</h2>
+      <p class="muted">Напишите, что хотели бы получить. Можно добавить несколько идей, ссылки на товары, размеры, цвета и то, что лучше не дарить. Ваш список увидит только ваш Тайный Санта.</p>
+      <textarea id="my-wishes" maxlength="3000" placeholder="Например:&#10;1. Книга / настольная игра&#10;2. Сладости без орехов&#10;Ссылки на товары: …"></textarea>
+      <p class="muted"><span id="counter">0</span>/3000 символов</p>
+      <button id="save" type="button">Сохранить пожелания</button>
+      <p id="status" class="status" role="status"></p>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const token = location.hash.slice(1).trim();
+      let client;
+      let pageData;
+
+      function showError(message) {
+        $("loading").classList.add("hidden");
+        $("app").classList.add("hidden");
+        $("error").textContent = message;
+        $("error").classList.remove("hidden");
+      }
+
+      async function loadPage() {
+        if (!token || !/^[0-9a-f]{64}$/.test(token)) {
+          showError("Ссылка неполная или повреждена. Попросите организатора прислать вашу персональную ссылку целиком.");
+          return;
+        }
+        const cfg = window.SANTA_CONFIG || {};
+        if (!cfg.supabaseUrl || !cfg.supabaseAnonKey ||
+            cfg.supabaseUrl.includes("ВАШ-ПРОЕКТ") ||
+            cfg.supabaseAnonKey.includes("ВСТАВЬТЕ")) {
+          showError("Сервис ещё не настроен организатором. Пожалуйста, попробуйте позже.");
+          return;
+        }
+        if (!window.supabase) {
+          showError("Не удалось загрузить библиотеку. Проверьте подключение к интернету и обновите страницу.");
+          return;
+        }
+        client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+        const { data, error } = await client.rpc("santa_get_page", { p_token: token });
+        if (error || !data) {
+          showError("Не удалось открыть вашу ссылку. Возможно, она недействительна. Обратитесь к организатору.");
+          return;
+        }
+        pageData = data;
+        render();
+      }
+
+      function render() {
+        $("giver").textContent = pageData.giver_name;
+        $("recipient").textContent = pageData.recipient_name;
+        $("recipient-wishes").textContent = pageData.recipient_wishes || "Пока пожеланий нет. Можно уточнить предпочтения у организатора.";
+        $("my-wishes").value = pageData.my_wishes || "";
+        updateCounter();
+        $("loading").classList.add("hidden");
+        $("error").classList.add("hidden");
+        $("app").classList.remove("hidden");
+      }
+
+      function updateCounter() {
+        $("counter").textContent = $("my-wishes").value.length;
+      }
+
+      $("my-wishes").addEventListener("input", updateCounter);
+
+      $("save").addEventListener("click", async () => {
+        const button = $("save");
+        button.disabled = true;
+        $("status").textContent = "Сохраняем…";
+        $("status").className = "status";
+        const { error } = await client.rpc("santa_save_wishes", {
+          p_token: token,
+          p_wishes: $("my-wishes").value
+        });
+        button.disabled = false;
+        if (error) {
+          $("status").textContent = "Не удалось сохранить. Попробуйте ещё раз.";
+          $("status").className = "status error";
+        } else {
+          $("status").textContent = "Пожелания сохранены. Ваш Тайный Санта сможет их увидеть.";
+          $("status").className = "status";
+        }
+      });
+
+      $("refresh").addEventListener("click", async () => {
+        $("refresh").disabled = true;
+        const { data, error } = await client.rpc("santa_get_page", { p_token: token });
+        $("refresh").disabled = false;
+        if (error || !data) {
+          $("status").textContent = "Не удалось обновить пожелания.";
+          $("status").className = "status error";
+          return;
+        }
+        pageData = data;
+        $("recipient-wishes").textContent = pageData.recipient_wishes || "Пока пожеланий нет.";
+        $("status").textContent = "Пожелания подопечного обновлены.";
+        $("status").className = "status";
+      });
+
+      loadPage().catch(() => showError("Произошла ошибка при загрузке страницы."));
+    })();
+  </script>
+</body>
+</html>
